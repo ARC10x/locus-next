@@ -70,6 +70,7 @@ struct FlightConfiguration: Codable, Equatable {
     var groundOnly: Bool?
     var homeDepartureAt: Date?
     var arrivalGroundStages: [FlightGroundStage]?
+    var airborneStart: Coordinate2D?
     static let pointLabels = ["Terminal départ", "Début piste départ", "Fin piste départ",
                               "Seuil piste arrivée", "Fin piste arrivée", "Terminal arrivée"]
 }
@@ -142,16 +143,26 @@ struct FlightPlan {
         guard waypoints.count <= 100, waypoints.allSatisfy(CLLocationCoordinate2DIsValid) else {
             throw Invalid(message: "Points de passage aériens invalides.")
         }
-        let airPath = FlightPolyline.rounded([p[2], departureVector] + waypoints + [approachVector, approach], trim: min(12000, airDistance * 0.04))
-        let climbDistance = min(160000, airPath.length * 0.25)
-        let descentStart = airPath.length - min(180000, airPath.length * 0.25)
+        if let start = config.airborneStart {
+            guard CLLocationCoordinate2DIsValid(start.clLocation),
+                  config.groundOnly != true, config.groundStages?.isEmpty != false,
+                  config.homeDepartureAt == nil,
+                  (20000...18000000).contains(Geo.distance(start.clLocation, p[3])) else {
+                throw Invalid(message: "Départ en vol invalide ou incompatible avec des étapes au sol avant le vol.")
+            }
+        }
+        let origin = config.airborneStart.map { [$0.clLocation] } ?? [p[2], departureVector]
+        let airPath = FlightPolyline.rounded(origin + waypoints + [approachVector, approach], trim: min(12000, airDistance * 0.04))
+        let climbDistance = config.airborneStart == nil ? min(160000, airPath.length * 0.25) : 0
+        let descentStart = airPath.length - min(180000, airPath.length * (config.airborneStart == nil ? 0.25 : 0.75))
         let climbPath = airPath.slice(0, climbDistance)
         let cruisePath = airPath.slice(climbDistance, descentStart)
         let descentPath = airPath.slice(descentStart, airPath.length)
         let top = climbPath.points.last!, descent = descentPath.points.first!
         let approachHeight = min(500, Geo.distance(approach, p[3]) / 76 * 5)
         // Short flights cannot plausibly reach long-haul cruising altitude.
-        let h = min(config.altitudeMetres, 15 + climbPath.length / ((78 + c) / 2) * 12,
+        let climbCeiling = config.airborneStart == nil ? 15 + climbPath.length / ((78 + c) / 2) * 12 : config.altitudeMetres
+        let h = min(config.altitudeMetres, climbCeiling,
                     approachHeight + descentPath.length / ((c + 80) / 2) * 10)
         var result: [Leg] = []
         func add(_ phase: FlightPhase, _ a: CLLocationCoordinate2D, _ b: CLLocationCoordinate2D,
@@ -200,10 +211,12 @@ struct FlightPlan {
         }
         let taxiOut = try taxi(config.taxiOut, from: p[0], to: p[1])
         let taxiIn = try taxi(config.taxiIn, from: p[4], to: p[5])
+        if config.airborneStart == nil {
         add(.taxiOut, p[0], p[1], 0, 0, 0, 0, dwell: max(1, taxiOut.length / 5), path: taxiOut)
         add(.alignment, p[1], p[1], 0, 0, 0, 0, dwell: 10)
         add(.takeoff, p[1], p[2], 0, 78, 0, 15)
         add(.climb, p[2], top, 78, c, 15, h, path: climbPath)
+        }
         add(.cruise, top, descent, c, c, h, h, path: cruisePath)
         add(.descent, descent, approach, c, 80, h, approachHeight, path: descentPath)
         add(.approach, approach, p[3], 80, 72, approachHeight, 0)

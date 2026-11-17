@@ -288,6 +288,7 @@ struct ScenarioFile: Codable {
     init(name: String, configuration: FlightConfiguration) {
         self.name = name
         self.configuration = configuration
+        self.formatVersion = configuration.airborneStart == nil ? 1 : 2
         self.configuration.homeDepartureAt = nil
         if self.configuration.groundStages?.first?.phase == .waiting {
             self.configuration.groundStages?.removeFirst()
@@ -297,7 +298,8 @@ struct ScenarioFile: Codable {
     static func decode(_ data: Data) throws -> Self {
         guard data.count <= 8_000_000 else { throw FlightPlan.Invalid(message: "Scénario trop volumineux (8 Mo maximum).") }
         var file = try JSONDecoder().decode(Self.self, from: data)
-        guard file.formatVersion == 1, file.configuration.modelVersion == 2,
+        guard [1, 2].contains(file.formatVersion), file.configuration.modelVersion == 2,
+              file.configuration.airborneStart == nil || file.formatVersion == 2,
               (1...120).contains(file.name.trimmingCharacters(in: .whitespacesAndNewlines).count) else {
             throw FlightPlan.Invalid(message: "Format ou nom de scénario incompatible.")
         }

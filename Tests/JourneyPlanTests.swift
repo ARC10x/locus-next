@@ -2,6 +2,42 @@ import CoreLocation
 import XCTest
 
 final class JourneyPlanTests: XCTestCase {
+    func testAirborneStartBeginsAtCruiseAndLandsNormally() throws {
+        var config = OrlyDublinScenario.returnConfiguration
+        config.airborneStart = OrlyDublinScenario.coordinate(47.903, 1.909)
+        config.airWaypoints = [OrlyDublinScenario.coordinate(48.25, 1.85)]
+        config.altitudeMetres = 4000
+        let plan = try FlightPlan(config)
+        let first = plan.fix(at: 0)
+        XCTAssertEqual(first.phase, .cruise)
+        XCTAssertEqual(first.speed, 840 / 3.6, accuracy: 0.01)
+        XCTAssertGreaterThan(first.altitude, 500)
+        XCTAssertLessThan(Geo.distance(first.coordinate, config.airborneStart!.clLocation), 0.01)
+        XCTAssertFalse(plan.legs.contains { [.taxiOut, .alignment, .takeoff, .climb].contains($0.phase) })
+        XCTAssertTrue(plan.legs.contains { $0.phase == .landing })
+        XCTAssertEqual(plan.legs.last?.phase, .taxiIn)
+        for (a, b) in zip(plan.legs, plan.legs.dropFirst()) {
+            XCTAssertLessThan(Geo.distance(a.to, b.from), 2)
+            XCTAssertEqual(a.endAltitude, b.startAltitude, accuracy: 0.01)
+        }
+        let file = ScenarioFile(name: "Départ en vol", configuration: config)
+        XCTAssertEqual(file.formatVersion, 2)
+        let restored = try ScenarioFile.decode(JSONEncoder().encode(file))
+        XCTAssertEqual(restored.configuration.airborneStart, config.airborneStart)
+        var legacy = file; legacy.formatVersion = 1
+        XCTAssertThrowsError(try ScenarioFile.decode(JSONEncoder().encode(legacy)))
+    }
+
+    func testAirborneStartRejectsGroundPrefixAndInvalidCoordinate() {
+        var config = OrlyDublinScenario.returnConfiguration
+        config.airborneStart = OrlyDublinScenario.coordinate(47.903, 1.909)
+        config.groundStages = [.wait(at: config.points[0], seconds: 60, phase: .waiting)]
+        XCTAssertThrowsError(try FlightPlan(config))
+        config.groundStages = nil
+        config.airborneStart = OrlyDublinScenario.coordinate(100, 1)
+        XCTAssertThrowsError(try FlightPlan(config))
+    }
+
     func testReturnFlightAndHomeStagesAreContinuous() throws {
         var config = OrlyDublinScenario.returnConfiguration
         let stand = config.points[5]
